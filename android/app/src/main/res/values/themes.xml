@@ -1,0 +1,5 @@
+<resources>
+    <style name="Theme.Notistalker" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F3F6FB</item>
+    </style>
+</resources>

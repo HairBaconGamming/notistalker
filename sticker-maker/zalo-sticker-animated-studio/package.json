@@ -1,0 +1,14 @@
+{
+  "name": "zalo-sticker-animated-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local video-to-Zalo animated sticker studio with square crop, preview, project export, QR login and custom chat commands.",
+  "type": "module",
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "author": "Nguyễn Mạnh Hiếu (Nguoibianhz)",
+  "homepage": "https://github.com/Nguoibianhz/zalo-sticker-animated-studio#readme",
+  "repository": {"type":"git","url":"https://github.com/Nguoibianhz/zalo-sticker-animated-studio.git"},
+  "keywords": ["zalo","animated-sticker","custom-sticker","video-to-sticker","webp","ffmpeg","qr-login","zca-js"],
+  "scripts": {"setup":"node scripts/setup.mjs","start":"node server.mjs","update":"node scripts/update.mjs","test":"node --test tests/*.test.mjs"},
+  "engines": {"node":">=20"}
+}
