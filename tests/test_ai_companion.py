@@ -407,16 +407,20 @@ def test_ai_engine_inline_tool_loop_and_no_reply(monkeypatch):
     engine = AiEngine()
     calls = []
 
-    def fake_call_with_fallback(**kwargs):
+    def fake_call_provider(**kwargs):
         calls.append(kwargs["user_message"])
         if len(calls) == 1:
             return "<think>cần tra giá vàng</think>[TOOL:search|giá vàng hôm nay]"
         return "Vàng SJC nay khoảng 85 triệu đó || tranh thủ bán không 😅"
 
-    monkeypatch.setattr(engine, "call_with_fallback", fake_call_with_fallback)
+    monkeypatch.setattr(engine, "call_provider", fake_call_provider)
     tool_invocations = []
     parsed_capture = []
-    chunks = engine.generate_reply(
+    companion_context = {
+        "sticker_keys": "(chưa có sticker)",
+        "meme_keys": "(chưa có ảnh dìm)",
+    }
+    result = engine.generate_reply(
         settings=AiSettings(),
         api_key="k",
         fallback_api_key="",
@@ -424,22 +428,28 @@ def test_ai_engine_inline_tool_loop_and_no_reply(monkeypatch):
         inline_tool_executor=lambda name, arg: (
             tool_invocations.append((name, arg)) or {"ok": True, "price": "85 triệu"}
         ),
+        companion_context=companion_context,
         on_companion_parsed=parsed_capture.append,
     )
     assert tool_invocations == [("search", "giá vàng hôm nay")]
     assert len(calls) == 2
-    assert "Diễn đạt lại thông tin này thật ngắn gọn" in calls[1]
-    assert chunks == ["Vàng SJC nay khoảng 85 triệu đó", "tranh thủ bán không 😅"]
-    assert parsed_capture and parsed_capture[0].bubbles == tuple(chunks)
+    assert "Đã có kết quả tra cứu" in calls[1]
+    assert "không gọi lại tag [TOOL:...]" in calls[1]
+    assert result["chunks"] == ["Vàng SJC nay khoảng 85 triệu đó", "tranh thủ bán không 😅"]
+    assert result["text"] == "Vàng SJC nay khoảng 85 triệu đó\n\ntranh thủ bán không 😅"
+    assert result["no_reply"] is False
+    assert parsed_capture and parsed_capture[0].bubbles == tuple(result["chunks"])
 
-    monkeypatch.setattr(engine, "call_with_fallback", lambda **_kwargs: "<think>im</think>[NO_REPLY]")
-    silent_chunks = engine.generate_reply(
+    monkeypatch.setattr(engine, "call_provider", lambda **_kwargs: "<think>im</think>[NO_REPLY]")
+    silent_result = engine.generate_reply(
         settings=AiSettings(),
         api_key="k",
         fallback_api_key="",
         query="nói chuyện riêng",
+        companion_context=companion_context,
     )
-    assert silent_chunks == []
+    assert silent_result["chunks"] == []
+    assert silent_result["no_reply"] is True
 
 
 # ---------------------------------------------------------------------------

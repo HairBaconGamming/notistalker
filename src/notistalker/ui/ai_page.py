@@ -36,6 +36,7 @@ from ..ai import (
     SOUL_PRESETS,
     AiSettings,
     clamp_input_budget,
+    compile_system_prompt,
     format_commands,
     mask_api_key,
     parse_commands,
@@ -50,6 +51,7 @@ from ..ai_thinking import (
 from ..media_understanding import SUPPORTED_MEDIA_SUFFIXES
 from .ai_feature_panels import AlertPanel, ArchiveSearchPanel, MemoryPanel, StickerPanel
 from .face_page import FacePage
+from .prompts_page import PromptsPage
 from .icons import ToggleSwitch, make_badge_label, render_icon, render_icon_pixmap
 from .style import get_palette
 
@@ -189,6 +191,7 @@ class _SettingToggleRow(QFrame):
 
 class AiPage(QWidget):
     settingsSaved = Signal(dict)
+    promptLibrarySaved = Signal(dict)
     testConnectionRequested = Signal(dict)
     scanModelsRequested = Signal(dict)
     simulateRequested = Signal(dict)
@@ -375,6 +378,7 @@ class AiPage(QWidget):
             ("Sticker", "smile"),
             ("Tìm & Tệp", "search"),
             ("Nâng cao", "sliders"),
+            ("Prompts", "terminal"),
         )
         for idx, (label, _icon) in enumerate(self._sub_tab_meta):
             btn = QPushButton(label, tab_track)
@@ -1601,13 +1605,20 @@ class AiPage(QWidget):
 
         advanced_page = self._wrap_scroll(advanced_content)
 
-        # Register 5 Top-Level Tabs (0..4)
+        self.prompts_page = PromptsPage()
+        self.prompts_page.valuesChanged.connect(self._on_prompts_values_changed)
+        self.prompts_page.previewRequested.connect(self._preview_prompt)
+        self.prompts_page.saveRequested.connect(self._emit_prompt_save)
+        self.prompts_page.set_scope(self.current_scope())
+
+        # Register 7 Top-Level Tabs
         self.sub_stack.addWidget(assistant_page)
         self.sub_stack.addWidget(self.memory_panel)
         self.sub_stack.addWidget(self.alert_panel)
         self.sub_stack.addWidget(self.sticker_panel)
         self.sub_stack.addWidget(self.search_panel)
         self.sub_stack.addWidget(advanced_page)
+        self.sub_stack.addWidget(self.prompts_page)
 
         self.load_settings(
             AiSettings(),
@@ -1699,6 +1710,7 @@ class AiPage(QWidget):
     # =========================================================================
     def set_theme(self, theme: str) -> None:
         self._theme = "dark" if theme == "dark" else "light"
+        self.prompts_page.set_theme(self._theme)
         p = get_palette(self._theme)
         self.hero_icon.setPixmap(render_icon_pixmap("ai", p["accent_text"], size=20))
         self.scope_icon_label.setPixmap(render_icon_pixmap("layers", p["text_secondary"], size=15))
@@ -1909,6 +1921,54 @@ class AiPage(QWidget):
         self.memory_count_label.setText(f"{len(self.memory_edit.toPlainText())} ký tự")
         self.scope_count_label.setText(f"{len(self.scope_edit.toPlainText())} ký tự")
         self._mark_dirty()
+        if not self._loading and hasattr(self, "prompts_page"):
+            self.prompts_page.sync_user_prompts(
+                self.soul_edit.toPlainText(),
+                self.memory_edit.toPlainText(),
+                self.scope_edit.toPlainText(),
+            )
+
+    def _on_prompts_values_changed(self, payload: dict[str, Any]) -> None:
+        if self._loading:
+            return
+        for edit, key in (
+            (self.soul_edit, "soulPrompt"),
+            (self.memory_edit, "memoryPrompt"),
+            (self.scope_edit, "scopePrompt"),
+        ):
+            value = str(payload.get(key) or "")
+            if edit.toPlainText() != value:
+                edit.blockSignals(True)
+                edit.setPlainText(value)
+                edit.blockSignals(False)
+        self._on_prompt_edited()
+
+    def _emit_prompt_save(self, _payload: dict[str, Any] | None = None) -> None:
+        self._set_dirty(False)
+        self.promptLibrarySaved.emit(self.current_payload())
+
+    def _preview_prompt(self) -> None:
+        payload = self.current_payload()
+        payload.pop("scopeThreadId", None)
+        settings = AiSettings.from_dict(payload)
+        prompt = compile_system_prompt(
+            settings,
+            customer_context={
+                "thread_name": "Hội thoại mẫu",
+                "is_group": False,
+                "sender_name": "Người dùng mẫu",
+            },
+            untrusted_evidence=[
+                {"source": "sample", "content": "Dữ liệu mẫu để xem trước prompt; không phải chat thật."}
+            ],
+            memory_tools_enabled=bool(settings.memory_enabled),
+            context_tools_enabled=bool(settings.archive_search_enabled),
+            weakness_tools_enabled=bool(settings.companion_mode),
+            sticker_tools_enabled=bool(settings.sticker_enabled),
+            inline_tools_enabled=bool(settings.companion_mode),
+            query="Xin chào, giúp tôi một chút.",
+        )
+        self.prompts_page.set_preview(prompt)
 
     def _refresh_summary_chips(self) -> None:
         if not hasattr(self, "summary_provider_chip"):
@@ -2370,6 +2430,8 @@ class AiPage(QWidget):
             self.scope_combo.blockSignals(False)
         self._update_scope_visuals(target)
         self.memory_panel.set_scope(target or "Mặc định toàn cục")
+        if hasattr(self, "prompts_page"):
+            self.prompts_page.set_scope(target)
 
     def set_conversation_options(self, conversations: list[dict[str, Any]]) -> None:
         current = self.current_scope()
@@ -2390,6 +2452,7 @@ class AiPage(QWidget):
         self._update_scope_visuals(self.current_scope())
 
     def current_payload(self) -> dict[str, Any]:
+        prompt_payload = self.prompts_page.current_payload()
         primary_provider = str(self.provider_combo.currentData() or "gemini")
         fb_provider = str(self.fb_provider_combo.currentData() or "deepseek")
         settings = AiSettings(
@@ -2415,9 +2478,13 @@ class AiPage(QWidget):
             face_enabled=self._feature_defaults.face_enabled,
             face_similarity_threshold=self._feature_defaults.face_similarity_threshold,
             face_auto_label=self._feature_defaults.face_auto_label,
-            soul_prompt=self.soul_edit.toPlainText().strip(),
-            memory_prompt=self.memory_edit.toPlainText().strip(),
-            scope_prompt=self.scope_edit.toPlainText().strip(),
+            soul_prompt=prompt_payload["soulPrompt"],
+            memory_prompt=prompt_payload["memoryPrompt"],
+            scope_prompt=prompt_payload["scopePrompt"],
+            system_prompts=prompt_payload["systemPrompts"],
+            prompt_presets=prompt_payload["promptPresets"],
+            prompt_history=prompt_payload["promptHistory"],
+            active_prompt_preset=prompt_payload["activePromptPreset"],
             memory_enabled=self._feature_defaults.memory_enabled,
             memory_auto_learn=self._feature_defaults.memory_auto_learn,
             memory_group_member_replies=self._feature_defaults.memory_group_member_replies,
@@ -2669,6 +2736,8 @@ class AiPage(QWidget):
                 edit.blockSignals(True)
                 edit.setPlainText(text)
                 edit.blockSignals(False)
+            self.prompts_page.load_from_settings(settings)
+            self.prompts_page.set_scope(self.current_scope())
             self._on_prompt_edited()
             self._refresh_summary_chips()
             self._refresh_privacy_badge()

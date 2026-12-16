@@ -229,24 +229,24 @@ def test_customer_names_are_untrusted_data_inside_the_evidence_boundary():
 )
 def test_generate_reply_blocks_affirmative_memory_edit_claims(monkeypatch, raw_reply):
     engine = AiEngine()
-    monkeypatch.setattr(engine, "call_with_fallback", lambda **_kwargs: raw_reply)
-    chunks = engine.generate_reply(
+    monkeypatch.setattr(engine, "call_provider", lambda **_kwargs: raw_reply)
+    result = engine.generate_reply(
         settings=AiSettings(),
         api_key="",
         fallback_api_key="",
         query="note lại điều đó",
     )
-    assert chunks == ["Mình chưa thể ghi hoặc sửa ký ức từ chat. Bạn có thể chỉnh trong AI → Ký ức."]
+    assert result["chunks"] == ["Mình chưa thể ghi hoặc sửa ký ức từ chat. Bạn có thể chỉnh trong AI → Ký ức."]
 
 
 def test_generate_reply_replaces_false_search_denial_with_google_evidence(monkeypatch):
     engine = AiEngine()
     monkeypatch.setattr(
         engine,
-        "call_with_fallback",
+        "call_provider",
         lambda **_kwargs: "Lượt này tôi chưa nhận được kết quả search nào.",
     )
-    chunks = engine.generate_reply(
+    result = engine.generate_reply(
         settings=AiSettings(google_search_enabled=True),
         api_key="",
         fallback_api_key="",
@@ -256,26 +256,26 @@ def test_generate_reply_replaces_false_search_denial_with_google_evidence(monkey
             "content": "Giá vàng SJC cập nhật hôm nay",
         }],
     )
-    assert "Mình tìm thấy kết quả Google" in chunks[0]
-    assert "Giá vàng SJC cập nhật hôm nay" in chunks[0]
-    assert "https://example.com/gold" in chunks[0]
-    assert "chưa nhận được kết quả search" not in chunks[0]
+    assert "Mình tìm thấy kết quả Google" in result["chunks"][0]
+    assert "Giá vàng SJC cập nhật hôm nay" in result["chunks"][0]
+    assert "https://example.com/gold" in result["chunks"][0]
+    assert "chưa nhận được kết quả search" not in result["chunks"][0]
 
 
 def test_generate_reply_allows_honest_memory_capability_answer(monkeypatch):
     engine = AiEngine()
     monkeypatch.setattr(
         engine,
-        "call_with_fallback",
+        "call_provider",
         lambda **_kwargs: "Mình không thể sửa ký ức từ chat; bạn có thể chỉnh trong AI → Ký ức.",
     )
-    chunks = engine.generate_reply(
+    result = engine.generate_reply(
         settings=AiSettings(),
         api_key="",
         fallback_api_key="",
         query="bạn có sửa được ký ức không?",
     )
-    assert chunks == ["Mình không thể sửa ký ức từ chat; bạn có thể chỉnh trong AI → Ký ức."]
+    assert result["chunks"] == ["Mình không thể sửa ký ức từ chat; bạn có thể chỉnh trong AI → Ký ức."]
 
 
 def test_generate_reply_forwards_images_and_cloud_vision_choice(monkeypatch):
@@ -283,12 +283,12 @@ def test_generate_reply_forwards_images_and_cloud_vision_choice(monkeypatch):
     captured = {}
     image_bytes = b"synthetic-image"
 
-    def call_with_fallback(**kwargs):
+    def call_provider(**kwargs):
         captured.update(kwargs)
         return "Đã đọc ảnh."
 
-    monkeypatch.setattr(engine, "call_with_fallback", call_with_fallback)
-    chunks = engine.generate_reply(
+    monkeypatch.setattr(engine, "call_provider", call_provider)
+    result = engine.generate_reply(
         settings=AiSettings(allow_cloud_vision=True),
         api_key="",
         fallback_api_key="",
@@ -296,8 +296,8 @@ def test_generate_reply_forwards_images_and_cloud_vision_choice(monkeypatch):
         images=[(image_bytes, "image/png")],
         allow_cloud=True,
     )
-    assert chunks == ["Đã đọc ảnh."]
-    assert captured["images"] == [(image_bytes, "image/png")]
+    assert result["chunks"] == ["Đã đọc ảnh."]
+    assert [(image.data, image.mime_type) for image in captured["images"]] == [(image_bytes, "image/png")]
     assert captured["allow_cloud"] is True
 
 
@@ -356,7 +356,7 @@ def test_untrusted_evidence_is_bounded():
     ("raw", "expected"),
     [
         ('{"important": true, "score": 0.9}', {"important": True, "score": 0.9}),
-        ('```json\n[{"category": "deadline"}]\n```', [{"category": "deadline"}]),
+        ('```json\n{"category": "deadline"}\n```', {"category": "deadline"}),
         ('Kết quả:\n{"reason": "có nguồn"}\nKết thúc.', {"reason": "có nguồn"}),
     ],
 )
@@ -368,21 +368,32 @@ def test_generate_structured_parses_json_and_requests_json_mode(raw, expected):
         api_key="sk-test",
         fallback_api_key="",
         prompt="Phân loại tin",
+        allow_cloud=True,
     )
     assert result == expected
     assert calls[0]["json"]["response_format"] == {"type": "json_object"}
-    assert "Chỉ trả về một object JSON hoặc array JSON hợp lệ" in calls[0]["json"]["messages"][0]["content"]
+    assert "Chỉ trả về một JSON object hợp lệ duy nhất; không bọc markdown hay giải thích thêm." in calls[0]["json"]["messages"][0]["content"]
 
 
-@pytest.mark.parametrize("raw", ["not json", "42", "", "{broken"])
-def test_generate_structured_rejects_invalid_or_non_container_json(raw):
+@pytest.mark.parametrize(
+    ("raw", "error_pattern"),
+    [
+        ("not json", "JSON object hợp lệ"),
+        ("42", "JSON object hợp lệ"),
+        ("", "phản hồi rỗng"),
+        ("{broken", "JSON object hợp lệ"),
+        ('```json\n[{"category": "deadline"}]\n```', "JSON object hợp lệ"),
+    ],
+)
+def test_generate_structured_rejects_invalid_or_non_container_json(raw, error_pattern):
     engine, _ = _fake_engine(lambda url, payload, headers: _openai_reply(raw))
-    with pytest.raises(ValueError, match="JSON không hợp lệ"):
+    with pytest.raises(ValueError, match=error_pattern):
         engine.generate_structured(
             settings=AiSettings(provider="openai", model="gpt-4o-mini"),
             api_key="sk-test",
             fallback_api_key="",
             prompt="Phân loại tin",
+            allow_cloud=True,
         )
 
 
@@ -441,6 +452,7 @@ def test_generate_structured_uses_existing_provider_fallback():
         api_key="AIzaTest123",
         fallback_api_key="sk-fallback",
         prompt="Phân loại tin",
+        allow_cloud=True,
     )
     assert result == {"important": False}
     assert len(calls) == 2
@@ -459,7 +471,7 @@ def test_gemini_image_payload_uses_inline_bytes():
         prompt="Đọc chữ trong ảnh",
         allow_cloud=True,
     )
-    assert result == "Có chữ trong ảnh"
+    assert result["text"] == "Có chữ trong ảnh"
     parts = calls[0]["json"]["contents"][-1]["parts"]
     assert parts[0] == {"text": "Đọc chữ trong ảnh"}
     assert parts[1] == {
@@ -481,7 +493,7 @@ def test_openai_compatible_image_payload_uses_data_url():
         prompt="Mô tả ảnh",
         allow_cloud=True,
     )
-    assert result == "Ảnh biển"
+    assert result["text"] == "Ảnh biển"
     content = calls[0]["json"]["messages"][-1]["content"]
     assert content[0] == {"type": "text", "text": "Mô tả ảnh"}
     assert content[1] == {
@@ -532,7 +544,7 @@ def test_cloud_vision_requires_explicit_permission(settings_allow, allow_cloud):
         prompt="Mô tả ảnh",
         allow_cloud=allow_cloud,
     )
-    assert result == "đã cho phép"
+    assert result["text"] == "đã cho phép"
     assert len(calls) == 1
 
 
@@ -552,7 +564,7 @@ def test_local_image_endpoints_do_not_require_cloud_permission(provider, base_ur
         images=[(b"image", "image/webp")],
         prompt="Mô tả ảnh",
     )
-    assert result == "phân tích cục bộ"
+    assert result["text"] == "phân tích cục bộ"
     assert len(calls) == 1
 
 
@@ -570,7 +582,7 @@ def test_cloud_fallback_cannot_bypass_vision_permission():
         fallback_model="gpt-4o-mini",
         allow_cloud_vision=False,
     )
-    with pytest.raises(RuntimeError, match="Lỗi 500"):
+    with pytest.raises(ValueError, match="Chưa cho phép gửi ảnh lên cloud"):
         engine.analyze_images(
             settings=settings,
             api_key="",
