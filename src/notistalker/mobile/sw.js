@@ -1,4 +1,4 @@
-const CACHE_NAME = "notistalker-mobile-v11";
+const CACHE_NAME = "notistalker-mobile-v12";
 const SCOPE = self.registration.scope;
 const SHELL = ["", "index.html", "app.js", "styles.css", "manifest.webmanifest", "icon.svg", "icon-192.png", "icon-512.png"];
 const NETWORK_FIRST = new Set([new URL("app.js", SCOPE).pathname, new URL("styles.css", SCOPE).pathname]);

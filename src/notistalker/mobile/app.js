@@ -20,6 +20,7 @@
     search: "",
     filter: "all",
     theme: "light",
+    motion: "on",
     threadsReadInFlight: new Set(),
     lightbox: [],
     lightboxIndex: 0,
@@ -56,6 +57,7 @@
     link: '<path d="M10 13a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1.1 1.1"/><path d="M14 11a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1.1-1.1"/>',
     refresh: '<path d="M20 11a8 8 0 0 0-14-5L3 9"/><path d="M3 4v5h5M4 13a8 8 0 0 0 14 5l3-3"/><path d="M21 20v-5h-5"/>',
     moon: '<path d="M20.5 14.3A8.5 8.5 0 0 1 9.7 3.5 8.5 8.5 0 1 0 20.5 14.3Z"/>',
+    motion: '<path d="M3 12h4l2.5-6 5 12 2.5-6h4"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
     cloud: '<path d="M7 18h10a4 4 0 0 0 .6-8A6 6 0 0 0 6 8.5 4.8 4.8 0 0 0 7 18Z"/>',
     download: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5M4 21h16"/>',
@@ -147,6 +149,11 @@
     state.theme = theme === "dark" ? "dark" : "light";
     document.documentElement.dataset.theme = state.theme;
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", state.theme === "dark" ? "#101511" : "#f3f5f2");
+  }
+
+  function applyMotion(motion) {
+    state.motion = motion === "off" ? "off" : "on";
+    document.documentElement.dataset.motion = state.motion;
   }
 
   let refreshPromise = null;
@@ -1156,9 +1163,12 @@
         <div class="limits-card card">${rows.map((row) => `<div class="limit-row"><div class="limit-label"><span class="limit-icon">${icon(row.icon, 19)}</span><div><strong>${row.label}</strong><span id="${row.key}-label">Tối đa ${formatNumber(row.value)} MiB</span></div></div><input id="${row.key}" data-limit="${row.key}" type="range" min="1" max="${row.max}" value="${row.value}" aria-label="Giới hạn ${row.label}"><div class="range-labels"><span>1 MiB</span><span>${formatNumber(row.max)} MiB</span></div></div>`).join("")}</div>
         <button id="save-limits" class="primary-button full">${icon("download", 18)} Lưu giới hạn tải</button>
       </section>
+      <section class="settings-section"><div class="section-heading"><h2>Giao diện</h2></div>
+        <button class="settings-action card" id="theme-toggle"><span class="limit-icon">${icon(state.theme === "dark" ? "sun" : "moon", 19)}</span><div><strong>Giao diện tối</strong><span>${state.theme === "dark" ? "Đang bật" : "Đang tắt"}</span></div><span class="toggle ${state.theme === "dark" ? "on" : ""}"><span></span></span></button>
+        <button class="settings-action card" id="motion-toggle" aria-pressed="${state.motion === "on"}"><span class="limit-icon">${icon("motion", 19)}</span><div><strong>Hiệu ứng chuyển động</strong><span>${state.motion === "on" ? "Đang bật" : "Đang tắt"}</span></div><span class="toggle ${state.motion === "on" ? "on" : ""}"><span></span></span></button>
+      </section>
       <section class="settings-section"><div class="section-heading"><h2>Kết nối & bảo mật</h2></div>
         <div class="security-card card"><span class="security-card-icon">${icon("shield", 22)}</span><div><strong>Liên kết riêng tư</strong><p>Thiết bị đã được ghép bằng mã dùng một lần.</p><span class="security-tags"><span>AES-256-GCM</span><span>Cloudflare Tunnel</span></span></div></div>
-        <button class="settings-action card" id="theme-toggle"><span class="limit-icon">${icon(state.theme === "dark" ? "sun" : "moon", 19)}</span><div><strong>Giao diện tối</strong><span>${state.theme === "dark" ? "Đang bật" : "Đang tắt"}</span></div><span class="toggle ${state.theme === "dark" ? "on" : ""}"><span></span></span></button>
         <button class="danger-button revoke-button" id="revoke-device">${icon("close", 17)} Thu hồi thiết bị này</button>
       </section>
       <p class="settings-footnote">Dữ liệu gốc vẫn lưu trên máy Windows. Điện thoại chỉ truy cập qua liên kết riêng tư.</p>
@@ -1179,6 +1189,11 @@
     document.getElementById("theme-toggle")?.addEventListener("click", () => {
       applyTheme(state.theme === "dark" ? "light" : "dark");
       writeStorage("nsm_theme", state.theme);
+      renderSettings();
+    });
+    document.getElementById("motion-toggle")?.addEventListener("click", () => {
+      applyMotion(state.motion === "on" ? "off" : "on");
+      writeStorage("nsm_motion", state.motion);
       renderSettings();
     });
     document.getElementById("revoke-device")?.addEventListener("click", revokeDevice);
@@ -1472,6 +1487,7 @@
 
   async function start() {
     applyTheme(readStorage("nsm_theme", "light"));
+    applyMotion(readStorage("nsm_motion", "on"));
     const token = pairingTokenFromLocation();
     if (token) {
       history.replaceState(null, "", baseUrl.pathname);
